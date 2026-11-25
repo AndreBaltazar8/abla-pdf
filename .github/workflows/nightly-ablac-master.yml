@@ -1,0 +1,83 @@
+name: Nightly ablac master
+
+on:
+  schedule:
+    - cron: '41 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-ablac-master
+  cancel-in-progress: false
+
+jobs:
+  master-downstream:
+    name: Advisory downstream suite
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+        working-directory: abla-pdf
+    env:
+      ABLAC: ${{ github.workspace }}/ablac/build/ablac
+      ABLA_SYSROOT: ${{ github.workspace }}/ablac
+      ABLA_NATIVE_JOBS: 2
+      ABLA_CODEGEN_JOBS: 2
+    steps:
+      - name: Check out downstream source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: abla-pdf
+          persist-credentials: false
+      - name: Check out ablac master
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: AndreBaltazar8/ablac
+          ref: master
+          path: ablac
+          persist-credentials: false
+      - name: Record the exact compiler revision
+        id: compiler
+        working-directory: ablac
+        run: |
+          sha=$(git rev-parse HEAD)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "ablac master: $sha"
+          printf 'Compiler: [%s](https://github.com/AndreBaltazar8/ablac/commit/%s)\n' "$sha" "$sha" >> "$GITHUB_STEP_SUMMARY"
+      - name: Install Nix
+        uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31
+        with:
+          nix_path: nixpkgs=https://github.com/NixOS/nixpkgs/archive/6510408d147d8c5e6d76043e899e9251756f6a75.tar.gz
+      - name: Bootstrap the checked-out compiler from its pinned seed
+        working-directory: ablac
+        run: |
+          nix-shell shell.nix --run 'make ablac && build/ablac --version'
+          echo "$PWD/build" >> "$GITHUB_PATH"
+      - name: Unit tests
+        run: nix-shell ../ablac/shell.nix --run 'make test-in-shell COMPILER=ablac'
+      - name: Generated files through qpdf, poppler, ghostscript and veraPDF
+        run: nix-shell -p qpdf poppler-utils verapdf ghostscript --run tools/check-generated.sh
+      - name: Whole real fonts
+        run: |
+          nix-shell ../ablac/shell.nix --run 'ablac build examples/invoice.ab -o build/invoice'
+          nix-shell -p qpdf poppler-utils --run tools/check-fonts.sh
+      - name: Signatures through pdfsig, openssl, qpdf and the ByteRange check
+        run: |
+          nix-shell ../ablac/shell.nix --run '
+            ablac build tools/sign-file.ab -o build/sign-file &&
+            ablac build tools/signature-parts.ab -o build/signature-parts
+          '
+          nix-shell -p openssl qpdf poppler-utils --run tools/test-signatures.sh
+      - name: The big hostile file for the corpus
+        run: tools/test-corpus.sh
+      - name: Reader over the corpus, and fuzzing
+        run: nix-shell ../ablac/shell.nix --run 'ablac test tests/corpus_test.ab tests/image_test.ab tests/fuzz_test.ab'
+      - name: Identify the compiler on failure
+        if: failure()
+        env:
+          COMPILER_SHA: ${{ steps.compiler.outputs.sha }}
+        run: |
+          echo "::error title=Nightly ablac master failed::Compiler ${COMPILER_SHA:-checkout failed}. See the failed step above."
