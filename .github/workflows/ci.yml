@@ -19,7 +19,7 @@ jobs:
           nix_path: nixpkgs=https://github.com/NixOS/nixpkgs/archive/6510408d147d8c5e6d76043e899e9251756f6a75.tar.gz
       - uses: AndreBaltazar8/setup-abla@f13f659af61ed16f0f2568964ff5b5f3344ec70a # main, signed Abla v0.2.67 support
         with:
-          version: '0.2.73'
+          version: '0.2.96'
       - name: Unit tests
         run: make test-in-shell COMPILER=ablac
       - name: Generated files through qpdf, poppler, ghostscript and veraPDF
